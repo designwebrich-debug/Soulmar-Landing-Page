@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server"
+import { NextResponse, after } from "next/server"
 import { cookies } from "next/headers"
 import { Resend } from "resend"
 import { verifyToken } from "../admin-auth/route"
@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/server"
 import { createCalendarEvent } from "@/lib/googleCalendar"
 import { normalizeTime } from "@/lib/utils"
 import { rateLimit, getClientIp } from "@/lib/security/rateLimit"
+import { pushSuiteAnalyticsUpdate } from "@/lib/suiteAnalytics"
 
 /** Escapa HTML para insertar datos del usuario de forma segura en correos. */
 function escapeHtml(value: unknown): string {
@@ -333,6 +334,7 @@ export async function PATCH(request: Request) {
       return dbUnavailable("API_APPOINTMENTS_PATCH_UPDATE", updateError)
     }
 
+    after(() => pushSuiteAnalyticsUpdate())
     return NextResponse.json({ success: true, appointment: toClientAppointment(updated) })
   } catch (err) {
     return dbUnavailable("API_APPOINTMENTS_PATCH", err)
@@ -476,6 +478,7 @@ export async function POST(request: Request) {
       dbSaved: true,
     }).catch((e) => console.error("[SOULMAR_BOOKING] Email notification error:", e))
 
+    after(() => pushSuiteAnalyticsUpdate())
     return NextResponse.json({
       success: true,
       appointment: toClientAppointment(newApp),
@@ -522,6 +525,7 @@ export async function DELETE(request: Request) {
 
       if (error) return dbUnavailable("API_APPOINTMENTS_DELETE_ID", error)
 
+      after(() => pushSuiteAnalyticsUpdate())
       return NextResponse.json({
         success: true,
         deleted: count ?? 1,
@@ -538,6 +542,7 @@ export async function DELETE(request: Request) {
 
       if (error) return dbUnavailable("API_APPOINTMENTS_DELETE_ALL", error)
 
+      after(() => pushSuiteAnalyticsUpdate())
       return NextResponse.json({
         success: true,
         deleted: count ?? 0,
@@ -560,6 +565,7 @@ export async function DELETE(request: Request) {
 
     if (error) return dbUnavailable("API_APPOINTMENTS_DELETE", error)
 
+    after(() => pushSuiteAnalyticsUpdate())
     return NextResponse.json({
       success: true,
       deleted: count ?? 0,
