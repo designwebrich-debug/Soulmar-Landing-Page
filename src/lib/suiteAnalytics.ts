@@ -337,6 +337,24 @@ export async function computeSuiteAnalytics() {
     })
   }
 
+  // 5. Línea de tiempo anonimizada (CERO PII: solo fecha, hora, estado y categoría)
+  const timelineItems = appointments
+    .filter(
+      (app) =>
+        typeof app.appointment_date === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(app.appointment_date)
+    )
+    .map((app) => ({
+      date: app.appointment_date as string,
+      time: toDisplayTime(app.appointment_time),
+      status: (app.status || "pending") as "pending" | "confirmed" | "cancelled" | "no_show",
+      reason: getReasonCategory(app.reason),
+    }))
+    .sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date)
+      return dateCmp !== 0 ? dateCmp : a.time.localeCompare(b.time)
+    })
+
   const hasGoogleClientId = Boolean(process.env.GOOGLE_CLIENT_ID)
   const hasGoogleClientSecret = Boolean(process.env.GOOGLE_CLIENT_SECRET)
   const hasGoogleRefreshToken = Boolean(process.env.GOOGLE_REFRESH_TOKEN)
@@ -354,6 +372,7 @@ export async function computeSuiteAnalytics() {
       totalRecords: appointments.length,
     },
     chart7Days,
+    timelineItems,
     demand: {
       topDay,
       topDayPct,
