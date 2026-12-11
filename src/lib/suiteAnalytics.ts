@@ -61,26 +61,56 @@ function getReasonCategory(rawReason?: string | null): string {
   return safeText.charAt(0).toUpperCase() + safeText.slice(1)
 }
 
+function extractLegacyPatientName(rawReason?: string | null): string {
+  const clean = typeof rawReason === "string" ? rawReason.trim() : ""
+  if (clean.startsWith("[PACIENTE:")) {
+    const match = clean.match(
+      /^\[PACIENTE:\s*([\s\S]*?)\s*\|\s*TEL:\s*[\s\S]*?\s*\|\s*EMAIL:\s*[\s\S]*?\]/
+    )
+    if (match && match[1]) return match[1].trim()
+  }
+  return ""
+}
+
+function resolvePatientName(row: RawAppointmentRow): string {
+  const joinedName = Array.isArray(row.patient)
+    ? row.patient[0]?.name
+    : row.patient?.name
+  const raw = (row.patient_name || joinedName || extractLegacyPatientName(row.reason) || "").trim()
+  return raw || "Paciente Soulmar"
+}
+
 interface RawAppointmentRow {
   appointment_date: string | null
   appointment_time: string | null
   status: string | null
   reason: string | null
+  patient_name?: string | null
+  patient?: { name?: string | null } | Array<{ name?: string | null }> | null
 }
 
 export async function computeSuiteAnalytics() {
   const supabase = await createAdminClient()
 
-  // Data minimization: únicamente columnas agregables (cero PII de pacientes)
+  // Minimización de datos: solo campos necesarios para el panel (nunca correo, teléfono ni enlaces)
+  let rawRows: RawAppointmentRow[] | null = null
   const { data, error } = await supabase
     .from("appointments")
-    .select("appointment_date, appointment_time, status, reason")
+    .select("appointment_date, appointment_time, status, reason, patient_name, patient:patient_id(name)")
 
   if (error) {
-    throw new Error(`Supabase query failed: ${error.message}`)
+    const { data: fallbackData, error: fallbackError } = await supabase
+      .from("appointments")
+      .select("appointment_date, appointment_time, status, reason, patient_name")
+    if (fallbackError) {
+      throw new Error(`Supabase query failed: ${fallbackError.message}`)
+    }
+    rawRows = (fallbackData || []) as RawAppointmentRow[]
+  } else {
+    rawRows = (data || []) as RawAppointmentRow[]
   }
 
-  const appointments: RawAppointmentRow[] = Array.isArray(data) ? data : []
+  const appointments: RawAppointmentRow[] = Array.isArray(rawRows) ? rawRows : []
 
   const todayStr = todayInBogota()
   const { year: todayYear, month: todayMonth, day: todayDay } = parseYMD(todayStr)
@@ -337,7 +367,7 @@ export async function computeSuiteAnalytics() {
     })
   }
 
-  // 5. Línea de tiempo anonimizada (CERO PII: solo fecha, hora, estado y categoría)
+  // 5. Línea de tiempo de citas (solo fecha, hora, estado, motivo y nombre del paciente)
   const timelineItems = appointments
     .filter(
       (app) =>
@@ -349,6 +379,7 @@ export async function computeSuiteAnalytics() {
       time: toDisplayTime(app.appointment_time),
       status: (app.status || "pending") as "pending" | "confirmed" | "cancelled" | "no_show",
       reason: getReasonCategory(app.reason),
+      patientName: resolvePatientName(app),
     }))
     .sort((a, b) => {
       const dateCmp = b.date.localeCompare(a.date)
